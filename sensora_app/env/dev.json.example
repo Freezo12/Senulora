@@ -1,0 +1,10 @@
+{
+  "SENSORA_ENV": "dev",
+  "SUPABASE_URL": "https://SEU-PROJETO-DEV.supabase.co",
+  "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_...",
+  "MQTT_HOST": "x111e181.ala.us-east-1.emqxsl.com",
+  "MQTT_PORT": "8883",
+  "MQTT_USERNAME": "USUARIO_MQTT_DEV",
+  "MQTT_PASSWORD": "SENHA_MQTT_DEV",
+  "MQTT_PREFIX": "quarto"
+}

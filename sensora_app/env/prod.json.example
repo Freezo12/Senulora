@@ -1,0 +1,5 @@
+{
+  "SENSORA_ENV": "prod",
+  "SUPABASE_URL": "https://SEU-PROJETO-PROD.supabase.co",
+  "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_..."
+}

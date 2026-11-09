@@ -1,0 +1,12 @@
+flutter_native_splash:
+  android: true
+  ios: false
+  web: false
+  color: "#0B1B4D"
+  color_dark: "#0B1B4D"
+  image: "assets/branding/splash_logo.png"
+  android_12:
+    color: "#0B1B4D"
+    color_dark: "#0B1B4D"
+    image: "assets/branding/splash_logo.png"
+    image_dark: "assets/branding/splash_logo.png"

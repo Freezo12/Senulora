@@ -1,0 +1,44 @@
+# SENSORA_V8_GITHUB_PROTECTION_BEGIN
+# Limita o repositorio ao app, docs e futuros backend/firmware.
+/*
+!/.gitignore
+!/README.md
+!/.github/
+!/sensora_app/
+!/docs/
+!/backend/
+!/firmware/
+
+# Arquivos locais, ferramentas, dependencias e artefatos
+**/.dart_tool/
+**/build/
+**/.gradle/
+**/.idea/
+**/.vscode/
+**/coverage/
+**/*.log
+**/*.zip
+**/*.aab
+**/*.apk
+**/*.ipa
+**/android/local.properties
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+
+# Segredos e assinaturas: nunca subir
+**/.env
+**/.env.*
+**/env/*.json
+**/key.properties
+**/*.jks
+**/*.keystore
+**/*.p12
+**/*.pfx
+**/google-services.json
+**/credentials.json
+**/service-account*.json
+**/*secrets*.json
+# SENSORA_V8_GITHUB_PROTECTION_END
+
+# Backups locais do Sensora
+**/.sensora_backup_*/
