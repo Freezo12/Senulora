@@ -12,6 +12,7 @@ import '../core/supabase/sensor_registry_repository.dart';
 import '../features/auth/login_page.dart';
 import '../features/auth/password_recovery_page.dart';
 import '../features/home/home_shell.dart';
+import 'session/auth_navigation_state.dart';
 import 'theme/app_colors.dart';
 import 'theme/app_theme.dart';
 
@@ -29,13 +30,13 @@ class _SensoraAppState extends State<SensoraApp> {
   late final AccountService _accountService;
   late final SensorHistoryRepository _historyRepository;
   late final SensorRegistryRepository _sensorRegistryRepository;
+  late final AuthNavigationState _authNavigation;
 
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   StreamSubscription<AuthState>? _authSubscription;
 
   User? _user;
   bool _ready = false;
-  bool _passwordRecovery = false;
   bool _navigationScheduled = false;
   String? _shownRoute;
 
@@ -52,6 +53,7 @@ class _SensoraAppState extends State<SensoraApp> {
     _accountService = AccountService();
     _historyRepository = SensorHistoryRepository();
     _user = _authService.currentUser;
+    _authNavigation = AuthNavigationState(initialUserId: _user?.id);
 
     _authSubscription = _authService.onAuthStateChange.listen(
       _handleAuthState,
@@ -72,18 +74,22 @@ class _SensoraAppState extends State<SensoraApp> {
   void _handleAuthState(AuthState state) {
     if (!mounted) return;
 
-    final previousId = _user?.id;
     final nextUser = state.session?.user;
+    final identityChanged = _authNavigation.applyAuthEvent(
+      userId: nextUser?.id,
+      signedOut: state.event == AuthChangeEvent.signedOut,
+      passwordRecoveryEvent: state.event == AuthChangeEvent.passwordRecovery,
+    );
     if (state.event == AuthChangeEvent.signedOut || nextUser == null) {
       _clearAuthenticatedState();
     } else {
-      _user = nextUser;
-      if (state.event == AuthChangeEvent.passwordRecovery) {
-        _passwordRecovery = true;
-      }
-      if (previousId != nextUser.id) {
+      if (identityChanged) {
+        // Uma troca direta A -> B tambem precisa invalidar o MQTT da conta A.
+        // Eventos de refresh de token da mesma conta nao limpam as leituras.
+        _mqttService.resetForAccountTransition(notify: false);
         unawaited(_bootstrapDatabase());
       }
+      _user = nextUser;
     }
 
     // A rota inicial NÃO é reconstruída com MaterialApp.home.
@@ -92,10 +98,9 @@ class _SensoraAppState extends State<SensoraApp> {
   }
 
   void _clearAuthenticatedState() {
-    _mqttService.disconnect(notify: false);
-    _historyRepository.clearDeviceCache();
+    _mqttService.resetForAccountTransition(notify: false);
     _user = null;
-    _passwordRecovery = false;
+    _authNavigation.clear();
   }
 
   Future<void> _bootstrap() async {
@@ -115,13 +120,6 @@ class _SensoraAppState extends State<SensoraApp> {
     }
   }
 
-  String _routeIdentity() {
-    final user = _user;
-    if (user == null) return 'login';
-    if (_passwordRecovery) return 'password-recovery:${user.id}';
-    return 'home:${user.id}';
-  }
-
   Widget _destinationFor(User? user, bool recovery) {
     if (user == null) {
       return LoginPage(authService: _authService);
@@ -131,7 +129,7 @@ class _SensoraAppState extends State<SensoraApp> {
         authService: _authService,
         onDone: () {
           if (!mounted) return;
-          _passwordRecovery = false;
+          _authNavigation.completePasswordRecovery();
           _scheduleNavigation();
         },
       );
@@ -139,7 +137,7 @@ class _SensoraAppState extends State<SensoraApp> {
     return HomeShell(
       mqttService: _mqttService,
       historyRepository: _historyRepository,
-      userEmail: user.email ?? 'usuario@sensora.app',
+      userEmail: user.email ?? 'usuario@exemplo.com',
       onLogout: _logout,
       onDeleteAccount: _deleteAccount,
     );
@@ -152,7 +150,7 @@ class _SensoraAppState extends State<SensoraApp> {
       _navigationScheduled = false;
       if (!mounted || !_ready) return;
 
-      final target = _routeIdentity();
+      final target = _authNavigation.routeIdentity;
       if (target == _shownRoute) return;
       final navigator = _navigatorKey.currentState;
       if (navigator == null) {
@@ -161,7 +159,7 @@ class _SensoraAppState extends State<SensoraApp> {
       }
 
       final userSnapshot = _user;
-      final recoverySnapshot = _passwordRecovery;
+      final recoverySnapshot = _authNavigation.passwordRecovery;
       _shownRoute = target;
       debugPrint('[NAV] Abrindo rota raiz: $target');
       navigator.pushAndRemoveUntil<void>(
@@ -176,8 +174,7 @@ class _SensoraAppState extends State<SensoraApp> {
 
   Future<void> _logout() async {
     // O listener do Supabase realizará toda a transição de rota.
-    _mqttService.disconnect(notify: false);
-    _historyRepository.clearDeviceCache();
+    _mqttService.resetForAccountTransition(notify: false);
     await _authService.signOut();
     if (!mounted) return;
     if (_authService.currentUser == null) {
@@ -214,7 +211,7 @@ class _SensoraAppState extends State<SensoraApp> {
     // Isso evita trocar o subtree raiz enquanto uma rota/modal está aberta.
     return MaterialApp(
       navigatorKey: _navigatorKey,
-      title: 'Sensora',
+      title: 'Senulora',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       home: const _StartupScreen(),

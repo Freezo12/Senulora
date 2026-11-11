@@ -50,7 +50,7 @@ Future<bool> _confirmLogout(BuildContext context) async {
   return await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          title: const Text('Sair da Sensora?'),
+          title: const Text('Sair da Senulora?'),
           content: const Text(
             'A conexão MQTT será encerrada e sua sessão do Supabase será finalizada. O histórico dos sensores não será apagado.',
           ),

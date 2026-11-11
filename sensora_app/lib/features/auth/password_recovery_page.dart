@@ -90,7 +90,7 @@ class _PasswordRecoveryPageState extends State<PasswordRecoveryPage> {
                     ),
                     const SizedBox(height: 8),
                     const Text(
-                      'O link de recuperação foi validado. Agora escolha sua nova senha do Sensora.',
+                      'O link de recuperação foi validado. Agora escolha sua nova senha do Senulora.',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: AppColors.textSecondary,

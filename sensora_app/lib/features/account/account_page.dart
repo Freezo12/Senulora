@@ -40,7 +40,7 @@ class _AccountPageState extends State<AccountPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Conta Sensora',
+                  'Conta Senulora',
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
                 ),
                 const SizedBox(height: 12),
@@ -91,7 +91,7 @@ class _AccountPageState extends State<AccountPage> {
                 const Text(
                   'A exclusão remove sua conta, seus acessos aos dispositivos '
                   'e sua credencial MQTT. Ambientes, dispositivos, sensores e '
-                  'histórico permanecem armazenados no Sensora.',
+                  'histórico permanecem armazenados no Senulora.',
                   style: TextStyle(
                     color: AppColors.textSecondary,
                     fontSize: 12,

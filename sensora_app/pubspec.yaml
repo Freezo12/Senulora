@@ -1,5 +1,5 @@
 name: sensora
-description: Aplicativo IoT Sensora para monitoramento de sensores via EMQX MQTT/TLS e histórico no Supabase.
+description: Aplicativo IoT Senulora para monitoramento de sensores via EMQX MQTT/TLS e histórico no Supabase.
 publish_to: 'none'
 version: 1.0.0+1
 

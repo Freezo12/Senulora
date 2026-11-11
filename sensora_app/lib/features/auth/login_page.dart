@@ -58,7 +58,7 @@ class _LoginPageState extends State<LoginPage> {
 
         if (response.session == null) {
           _showMessage(
-            'Conta criada. Confira seu e-mail para confirmar o cadastro e depois entre no Sensora.',
+            'Conta criada. Confira seu e-mail para confirmar o cadastro e depois entre no Senulora.',
           );
           setState(() => _mode = _AuthMode.signIn);
         } else {
@@ -177,7 +177,7 @@ class _LoginPageState extends State<LoginPage> {
                                 const SizedBox(height: 16),
                                 Text(
                                   _isSignUp
-                                      ? 'Crie sua conta Sensora. O acesso será protegido pelo Supabase Auth.'
+                                      ? 'Crie sua conta Senulora. O acesso será protegido pelo Supabase Auth.'
                                       : 'Entre para monitorar seus espaços e consultar o histórico dos sensores.',
                                   style: const TextStyle(
                                     color: AppColors.textSecondary,

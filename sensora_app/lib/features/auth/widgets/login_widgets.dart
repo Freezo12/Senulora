@@ -19,7 +19,7 @@ class _Brand extends StatelessWidget {
         ),
         const SizedBox(width: 10),
         const Text(
-          'Sensora',
+          'Senulora',
           style: TextStyle(
             color: AppColors.textPrimary,
             fontSize: 18,

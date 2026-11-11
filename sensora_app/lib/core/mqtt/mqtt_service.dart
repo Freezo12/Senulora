@@ -8,8 +8,9 @@ import 'package:mqtt_client/mqtt_server_client.dart';
 import '../models/sensor_definition.dart';
 import '../models/sensor_reading.dart';
 import '../supabase/sensor_registry_repository.dart';
+import 'mqtt_connection_epoch.dart';
 import 'mqtt_credentials_repository.dart';
-import 'mqtt_payload_parser.dart';
+import 'mqtt_sensor_readings_store.dart';
 
 enum SensoraConnectionState { disconnected, connecting, connected, error }
 
@@ -30,20 +31,18 @@ class MqttService extends ChangeNotifier {
   SensoraConnectionState connectionState = SensoraConnectionState.disconnected;
   String? errorMessage;
 
-  List<SensorDefinition> _sensors = const [];
-  final Map<String, List<SensorDefinition>> _sensorByTopic = {};
-  final Map<String, double> _values = {};
-  final Map<String, DateTime> _updatedAt = {};
-  final Map<String, List<SensorReading>> _memoryHistory = {};
+  final MqttSensorReadingsStore _readings = MqttSensorReadingsStore();
+  final MqttConnectionEpoch _connectionEpoch = MqttConnectionEpoch();
 
-  List<SensorDefinition> get sensors => _sensors;
+  List<SensorDefinition> get sensors => _readings.sensors;
 
-  double? valueFor(SensorDefinition sensor) => _values[sensor.id];
+  double? valueFor(SensorDefinition sensor) => _readings.valueFor(sensor);
 
-  DateTime? updatedAtFor(SensorDefinition sensor) => _updatedAt[sensor.id];
+  DateTime? updatedAtFor(SensorDefinition sensor) =>
+      _readings.updatedAtFor(sensor);
 
   List<SensorReading> historyFor(SensorDefinition sensor) =>
-      List.unmodifiable(_memoryHistory[sensor.id] ?? const []);
+      _readings.historyFor(sensor);
 
   Future<void> connect() async {
     if (connectionState == SensoraConnectionState.connecting ||
@@ -51,15 +50,19 @@ class MqttService extends ChangeNotifier {
       return;
     }
 
+    final epoch = _connectionEpoch.begin();
     connectionState = SensoraConnectionState.connecting;
     errorMessage = null;
     notifyListeners();
 
     try {
       final sensors = await _registryRepository.fetchActiveSensors();
-      _installRegistry(sensors);
+      if (!_connectionEpoch.isCurrent(epoch)) return;
+      _readings.installRegistry(sensors);
+      notifyListeners();
 
       final credentials = await _credentialsRepository.fetch();
+      if (!_connectionEpoch.isCurrent(epoch)) return;
 
       final suffix = DateTime.now().millisecondsSinceEpoch.toString();
       final clientId = 'sensora_${suffix.substring(suffix.length - 8)}';
@@ -84,6 +87,7 @@ class MqttService extends ChangeNotifier {
           .withWillQos(MqttQos.atMostOnce);
 
       client.onConnected = () {
+        if (!_connectionEpoch.isCurrent(epoch)) return;
         debugPrint(
           '[MQTT] Conectado a ${credentials.host}:${credentials.port}',
         );
@@ -93,6 +97,7 @@ class MqttService extends ChangeNotifier {
       };
 
       client.onDisconnected = () {
+        if (!_connectionEpoch.isCurrent(epoch)) return;
         debugPrint('[MQTT] Desconectado do broker');
         if (connectionState == SensoraConnectionState.error) return;
         connectionState = SensoraConnectionState.disconnected;
@@ -100,12 +105,14 @@ class MqttService extends ChangeNotifier {
       };
 
       client.onAutoReconnect = () {
+        if (!_connectionEpoch.isCurrent(epoch)) return;
         debugPrint('[MQTT] Tentando reconectar automaticamente...');
         connectionState = SensoraConnectionState.connecting;
         notifyListeners();
       };
 
       client.onAutoReconnected = () {
+        if (!_connectionEpoch.isCurrent(epoch)) return;
         debugPrint('[MQTT] Reconexão automática concluída');
         connectionState = SensoraConnectionState.connected;
         errorMessage = null;
@@ -116,13 +123,17 @@ class MqttService extends ChangeNotifier {
 
       debugPrint(
         '[MQTT] Conectando a ${credentials.host}:${credentials.port} '
-        '(TLS, ${_sensors.length} sensores cadastrados)',
+        '(TLS, ${_readings.sensors.length} sensores cadastrados)',
       );
 
       final status = await client.connect(
         credentials.username,
         credentials.password,
       );
+      if (!_connectionEpoch.isCurrent(epoch)) {
+        client.disconnect();
+        return;
+      }
 
       if (status?.state != MqttConnectionState.connected) {
         throw StateError(
@@ -131,17 +142,24 @@ class MqttService extends ChangeNotifier {
         );
       }
 
-      for (final topic in _sensorByTopic.keys) {
+      for (final topic in _readings.topics) {
         client.subscribe(topic, MqttQos.atMostOnce);
         debugPrint('[MQTT] Subscribe: $topic');
       }
 
       await _updatesSubscription?.cancel();
-      _updatesSubscription = client.updates?.listen(_handleMessages);
+      if (!_connectionEpoch.isCurrent(epoch)) {
+        client.disconnect();
+        return;
+      }
+      _updatesSubscription = client.updates?.listen((messages) {
+        if (_connectionEpoch.isCurrent(epoch)) _handleMessages(messages);
+      });
 
       connectionState = SensoraConnectionState.connected;
       notifyListeners();
     } catch (error) {
+      if (!_connectionEpoch.isCurrent(epoch)) return;
       debugPrint('[MQTT] Falha na conexão: $error');
       _client?.disconnect();
       _client = null;
@@ -151,47 +169,16 @@ class MqttService extends ChangeNotifier {
     }
   }
 
-  void _installRegistry(List<SensorDefinition> sensors) {
-    _sensors = List.unmodifiable(sensors);
-    _sensorByTopic.clear();
-    for (final sensor in sensors) {
-      if (sensor.topicSuffix.isEmpty) continue;
-      _sensorByTopic.putIfAbsent(sensor.liveTopic, () => []).add(sensor);
-    }
-    notifyListeners();
-  }
-
-  // Aceita tanto numeros simples nos topicos /temperatura, /umidade,
-  // quanto JSON em /telemetria (ex.: {"distance": 42.7}).
-  // A chave e definida individualmente em sensors.telemetry_key.
+  // Somente adapta o formato de transporte do mqtt_client para o store.
   void _handleMessages(List<MqttReceivedMessage<MqttMessage>> messages) {
     var changed = false;
     for (final event in messages) {
       final message = event.payload;
       if (message is! MqttPublishMessage) continue;
-      final topicSensors = _sensorByTopic[event.topic];
-      if (topicSensors == null || topicSensors.isEmpty) continue;
       final payload = MqttPublishPayload.bytesToStringAsString(
         message.payload.message,
-      ).trim();
-
-      final decoded = MqttPayloadParser.tryParse(payload);
-      if (decoded == null) continue;
-
-      for (final sensor in topicSensors) {
-        final value = decoded.valueFor(sensor.telemetryKey);
-        if (value == null) continue;
-        final now = DateTime.now();
-        _values[sensor.id] = value;
-        _updatedAt[sensor.id] = now;
-        final history = _memoryHistory.putIfAbsent(sensor.id, () => []);
-        history.add(SensorReading(value: value, timestamp: now));
-        const maxPoints = 500;
-        if (history.length > maxPoints) {
-          history.removeRange(0, history.length - maxPoints);
-        }
-        changed = true;
-      }
+      );
+      if (_readings.addMessage(event.topic, payload)) changed = true;
     }
     if (changed) notifyListeners();
   }
@@ -214,7 +201,17 @@ class MqttService extends ChangeNotifier {
     await connect();
   }
 
+  /// Separa a sessao MQTT de uma conta da seguinte.
+  /// Mantem [disconnect] inalterado para reconexoes de rede.
+  void resetForAccountTransition({bool notify = true}) {
+    disconnect(notify: false);
+    _readings.clearForAccountTransition();
+    errorMessage = null;
+    if (notify) notifyListeners();
+  }
+
   void disconnect({bool notify = true}) {
+    _connectionEpoch.invalidate();
     _updatesSubscription?.cancel();
     _updatesSubscription = null;
     _client?.disconnect();
@@ -225,6 +222,7 @@ class MqttService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _connectionEpoch.invalidate();
     _updatesSubscription?.cancel();
     _client?.disconnect();
     super.dispose();

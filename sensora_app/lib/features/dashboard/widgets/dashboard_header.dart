@@ -65,7 +65,7 @@ class _TopBar extends StatelessWidget {
         ),
         const SizedBox(width: 10),
         const Text(
-          'Sensora',
+          'Senulora',
           style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
         ),
         const Spacer(),

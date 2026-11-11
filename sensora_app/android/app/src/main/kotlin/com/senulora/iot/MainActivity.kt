@@ -1,4 +1,4 @@
-package com.sensora.iot
+package com.senulora.iot
 
 import io.flutter.embedding.android.FlutterActivity
 

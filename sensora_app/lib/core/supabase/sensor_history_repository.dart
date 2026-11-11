@@ -106,7 +106,4 @@ class SensorHistoryRepository {
     if (period <= const Duration(days: 7)) return 30;
     return 120;
   }
-
-  // Mantido para compatibilidade com o fluxo de logout da v7.1.1.
-  void clearDeviceCache() {}
 }

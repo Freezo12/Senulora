@@ -1,11 +1,12 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import '../../app/theme/app_colors.dart';
 import '../../core/models/sensor_definition.dart';
 import '../../core/reservoir/reservoir_math.dart';
 import '../../core/supabase/reservoir_repository.dart';
+import 'controllers/reservoir_readings_controller.dart';
+import 'models/reservoir_form_mapper.dart';
+import 'widgets/reservoir_configuration_form.dart';
 import 'widgets/reservoir_summary_card.dart';
 
 class ReservoirPage extends StatefulWidget {
@@ -30,14 +31,12 @@ class _ReservoirPageState extends State<ReservoirPage> {
     'top': TextEditingController(),
   };
 
-  Timer? _timer;
+  late final ReservoirReadingsController _readings;
   ReservoirGeometry? _geometry;
-  DistanceWindow? _window;
   ReservoirShape _shape = ReservoirShape.rectangular;
   bool _coneTipUp = false;
   bool _loading = true;
   bool _saving = false;
-  bool _polling = false;
   bool _canManage = false;
   bool _showForm = false;
   String? _error;
@@ -45,7 +44,16 @@ class _ReservoirPageState extends State<ReservoirPage> {
   @override
   void initState() {
     super.initState();
+    _readings = ReservoirReadingsController(
+      deviceId: widget.sensor.deviceId,
+      loadDistances: _repository.getRecentDistances,
+      geometry: () => _geometry,
+    )..addListener(_onReadingsChanged);
     _initialize();
+  }
+
+  void _onReadingsChanged() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _initialize() async {
@@ -60,9 +68,9 @@ class _ReservoirPageState extends State<ReservoirPage> {
         _loading = false;
       });
       if (geometry != null) _fill(geometry);
-      await _poll();
+      await _readings.refresh();
       if (!mounted) return;
-      _timer = Timer.periodic(const Duration(seconds: 3), (_) => _poll());
+      _readings.start();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -75,65 +83,16 @@ class _ReservoirPageState extends State<ReservoirPage> {
   void _fill(ReservoirGeometry geo) {
     _shape = geo.shape;
     _coneTipUp = geo.coneTipUp;
-    _fields['height']!.text = _number(geo.heightCm);
-    _fields['sensor']!.text = _number(geo.sensorToBottomCm);
-    _fields['width']!.text = _number(geo.widthCm);
-    _fields['length']!.text = _number(geo.lengthCm);
-    _fields['diameter']!.text = _number(geo.diameterCm);
-    _fields['bottom']!.text = _number(geo.bottomDiameterCm);
-    _fields['top']!.text = _number(geo.topDiameterCm);
-  }
-
-  static String _number(double? value) => value == null ? '' : value.toString();
-
-  Future<void> _poll() async {
-    if (_polling || !mounted) return;
-    _polling = true;
-    try {
-      final readings = await _repository.getRecentDistances(
-        widget.sensor.deviceId,
-      );
-      if (!mounted) return;
-      setState(() {
-        _window = DistanceAverager.aggregate(
-          readings,
-          now: DateTime.now().toUtc(),
-          geometry: _geometry,
-        );
-        _error = null;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _window = null;
-        _error = 'Não foi possível atualizar as medições: $e';
-      });
-    } finally {
-      _polling = false;
+    final values = ReservoirFormMapper.toFields(geo);
+    for (final entry in values.entries) {
+      _fields[entry.key]!.text = entry.value;
     }
   }
 
-  double? _read(String name) {
-    final text = _fields[name]!.text.trim().replaceAll(',', '.');
-    return text.isEmpty ? null : double.tryParse(text);
-  }
-
-  ReservoirGeometry _formGeometry() => ReservoirGeometry(
+  ReservoirGeometry _formGeometry() => ReservoirFormMapper.fromFields(
     shape: _shape,
-    heightCm: _read('height') ?? 0,
-    sensorToBottomCm: _read('sensor') ?? 0,
-    widthCm: _shape == ReservoirShape.rectangular ? _read('width') : null,
-    lengthCm: _shape == ReservoirShape.rectangular ? _read('length') : null,
-    diameterCm:
-        _shape == ReservoirShape.verticalCylinder ||
-            _shape == ReservoirShape.cone
-        ? _read('diameter')
-        : null,
-    bottomDiameterCm: _shape == ReservoirShape.truncatedCone
-        ? _read('bottom')
-        : null,
-    topDiameterCm: _shape == ReservoirShape.truncatedCone ? _read('top') : null,
-    coneTipUp: _shape == ReservoirShape.cone && _coneTipUp,
+    coneTipUp: _coneTipUp,
+    values: _fields.map((name, field) => MapEntry(name, field.text)),
   );
 
   Future<void> _save() async {
@@ -155,7 +114,7 @@ class _ReservoirPageState extends State<ReservoirPage> {
         _showForm = false;
         _error = null;
       });
-      await _poll();
+      await _readings.refresh();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(
@@ -168,7 +127,8 @@ class _ReservoirPageState extends State<ReservoirPage> {
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _readings.removeListener(_onReadingsChanged);
+    _readings.dispose();
     for (final controller in _fields.values) {
       controller.dispose();
     }
@@ -178,7 +138,8 @@ class _ReservoirPageState extends State<ReservoirPage> {
   @override
   Widget build(BuildContext context) {
     final geo = _geometry;
-    final window = _window;
+    final window = _readings.window;
+    final error = _error ?? _readings.error;
     final estimate = geo != null && window?.meanCm != null
         ? geo.estimate(window!.meanCm!)
         : null;
@@ -194,7 +155,7 @@ class _ReservoirPageState extends State<ReservoirPage> {
           IconButton(
             tooltip: 'Atualizar medições',
             icon: const Icon(Icons.refresh_rounded),
-            onPressed: _poll,
+            onPressed: _readings.refresh,
           ),
         ],
       ),
@@ -220,8 +181,8 @@ class _ReservoirPageState extends State<ReservoirPage> {
                   style: TextStyle(color: AppColors.textSecondary),
                 ),
                 const SizedBox(height: 18),
-                if (_error != null) ...[
-                  _message(_error!, Icons.wifi_off_outlined),
+                if (error != null) ...[
+                  _message(error, Icons.wifi_off_outlined),
                   const SizedBox(height: 12),
                 ],
                 if (geo == null)
@@ -249,7 +210,20 @@ class _ReservoirPageState extends State<ReservoirPage> {
                       icon: const Icon(Icons.tune_rounded),
                       label: const Text('Configurar reservatório'),
                     ),
-                  if (_showForm) _configurationForm(),
+                  if (_showForm)
+                    ReservoirConfigurationForm(
+                      formKey: _formKey,
+                      fields: _fields,
+                      shape: _shape,
+                      coneTipUp: _coneTipUp,
+                      saving: _saving,
+                      hasGeometry: _geometry != null,
+                      onShapeChanged: (value) => setState(() => _shape = value),
+                      onConeTipUpChanged: (value) =>
+                          setState(() => _coneTipUp = value),
+                      onSave: _save,
+                      onCancel: () => setState(() => _showForm = false),
+                    ),
                 ],
               ],
             ),
@@ -269,116 +243,5 @@ class _ReservoirPageState extends State<ReservoirPage> {
         Expanded(child: Text(text)),
       ],
     ),
-  );
-
-  Widget _configurationForm() {
-    return Form(
-      key: _formKey,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'Formato do reservatório',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<ReservoirShape>(
-            initialValue: _shape,
-            decoration: const InputDecoration(
-              labelText: 'Formato',
-              border: OutlineInputBorder(),
-            ),
-            items: const [
-              DropdownMenuItem(
-                value: ReservoirShape.rectangular,
-                child: Text('Retangular'),
-              ),
-              DropdownMenuItem(
-                value: ReservoirShape.verticalCylinder,
-                child: Text('Cilíndrico vertical'),
-              ),
-              DropdownMenuItem(
-                value: ReservoirShape.cone,
-                child: Text('Cônico vertical'),
-              ),
-              DropdownMenuItem(
-                value: ReservoirShape.truncatedCone,
-                child: Text('Tronco de cone vertical'),
-              ),
-            ],
-            onChanged: (value) {
-              if (value != null) setState(() => _shape = value);
-            },
-          ),
-          const SizedBox(height: 12),
-          _dimension('height', 'Altura interna (cm)'),
-          const SizedBox(height: 12),
-          _dimension('sensor', 'Distância da face do sensor até o fundo (cm)'),
-          const SizedBox(height: 12),
-          if (_shape == ReservoirShape.rectangular) ...[
-            _dimension('width', 'Largura interna (cm)'),
-            const SizedBox(height: 12),
-            _dimension('length', 'Comprimento interno (cm)'),
-          ],
-          if (_shape == ReservoirShape.verticalCylinder ||
-              _shape == ReservoirShape.cone)
-            _dimension('diameter', 'Diâmetro interno (cm)'),
-          if (_shape == ReservoirShape.cone)
-            SwitchListTile(
-              title: const Text('Ponta do cone para cima'),
-              subtitle: const Text('Desativado = ponta para baixo'),
-              value: _coneTipUp,
-              onChanged: (value) => setState(() => _coneTipUp = value),
-            ),
-          if (_shape == ReservoirShape.truncatedCone) ...[
-            _dimension('bottom', 'Diâmetro interno da base (cm)'),
-            const SizedBox(height: 12),
-            _dimension('top', 'Diâmetro interno do topo (cm)'),
-          ],
-          const SizedBox(height: 12),
-          const Text(
-            'Informe medidas internas. Para caixas com degraus ou geometria '
-            'irregular, o volume será apenas uma aproximação.',
-            style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
-          ),
-          const SizedBox(height: 14),
-          FilledButton.icon(
-            onPressed: _saving ? null : _save,
-            icon: _saving
-                ? const SizedBox(
-                    height: 18,
-                    width: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.save_outlined),
-            label: const Text('Salvar configuração'),
-          ),
-          if (_geometry != null)
-            TextButton(
-              onPressed: () => setState(() => _showForm = false),
-              child: const Text('Cancelar'),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _dimension(String key, String label) => TextFormField(
-    controller: _fields[key],
-    textInputAction: TextInputAction.next,
-    scrollPadding: EdgeInsets.zero,
-    onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
-    decoration: InputDecoration(
-      labelText: label,
-      border: const OutlineInputBorder(),
-    ),
-    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-    validator: (value) {
-      final number = double.tryParse((value ?? '').trim().replaceAll(',', '.'));
-      if (number == null || !number.isFinite || number <= 0) {
-        return 'Informe uma medida maior que zero';
-      }
-      return null;
-    },
   );
 }
