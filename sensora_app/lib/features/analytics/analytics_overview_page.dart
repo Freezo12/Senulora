@@ -68,36 +68,6 @@ class AnalyticsOverviewPage extends StatelessWidget {
                   ),
                   if (i != sensors.length - 1) const SizedBox(height: 12),
                 ],
-              const SizedBox(height: 20),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: AppColors.primarySoft,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: const Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      Icons.hub_outlined,
-                      color: AppColors.primary,
-                      size: 20,
-                    ),
-                    SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'v7.3: dispositivos e sensores vêm do cadastro no Supabase. '
-                        'Adicionar um novo tipo de sensor não exige uma nova tela de gráfico.',
-                        style: TextStyle(
-                          fontSize: 12,
-                          height: 1.5,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
             ],
           );
         },

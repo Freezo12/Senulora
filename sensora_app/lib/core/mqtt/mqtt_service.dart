@@ -10,9 +10,17 @@ import '../models/sensor_reading.dart';
 import '../supabase/sensor_registry_repository.dart';
 import 'mqtt_connection_epoch.dart';
 import 'mqtt_credentials_repository.dart';
+import 'mqtt_credentials_error.dart';
 import 'mqtt_sensor_readings_store.dart';
 
-enum SensoraConnectionState { disconnected, connecting, connected, error }
+enum SensoraConnectionState {
+  disconnected,
+  connecting,
+  connected,
+  configurationPending,
+  configurationReview,
+  error,
+}
 
 class MqttService extends ChangeNotifier {
   MqttService({
@@ -33,6 +41,10 @@ class MqttService extends ChangeNotifier {
 
   final MqttSensorReadingsStore _readings = MqttSensorReadingsStore();
   final MqttConnectionEpoch _connectionEpoch = MqttConnectionEpoch();
+
+  // Impede respostas antigas do Supabase de sobrescreverem um catálogo
+  // mais recente (ou de outra sessão após logout/reconexão).
+  int _catalogRequest = 0;
 
   List<SensorDefinition> get sensors => _readings.sensors;
 
@@ -56,10 +68,15 @@ class MqttService extends ChangeNotifier {
     notifyListeners();
 
     try {
+      final catalogRequest = ++_catalogRequest;
       final sensors = await _registryRepository.fetchActiveSensors();
       if (!_connectionEpoch.isCurrent(epoch)) return;
-      _readings.installRegistry(sensors);
-      notifyListeners();
+      // Uma atualização mais nova do catálogo pode ter ocorrido enquanto
+      // a conexão aguardava o Supabase; nesse caso não a sobrescrevemos.
+      if (catalogRequest == _catalogRequest) {
+        _readings.installRegistry(sensors);
+        notifyListeners();
+      }
 
       final credentials = await _credentialsRepository.fetch();
       if (!_connectionEpoch.isCurrent(epoch)) return;
@@ -99,7 +116,11 @@ class MqttService extends ChangeNotifier {
       client.onDisconnected = () {
         if (!_connectionEpoch.isCurrent(epoch)) return;
         debugPrint('[MQTT] Desconectado do broker');
-        if (connectionState == SensoraConnectionState.error) return;
+        if (connectionState == SensoraConnectionState.error ||
+            connectionState == SensoraConnectionState.configurationPending ||
+            connectionState == SensoraConnectionState.configurationReview) {
+          return;
+        }
         connectionState = SensoraConnectionState.disconnected;
         notifyListeners();
       };
@@ -160,10 +181,19 @@ class MqttService extends ChangeNotifier {
       notifyListeners();
     } catch (error) {
       if (!_connectionEpoch.isCurrent(epoch)) return;
-      debugPrint('[MQTT] Falha na conexão: $error');
+      // Registra somente a categoria, nunca senhas ou corpo da resposta.
+      debugPrint('[MQTT] Falha na conexão (${error.runtimeType})');
       _client?.disconnect();
       _client = null;
-      connectionState = SensoraConnectionState.error;
+      if (error is MqttCredentialsNotConfiguredException) {
+        connectionState = SensoraConnectionState.configurationPending;
+      } else if (error is MqttCredentialsRequestException &&
+          error.status == 400) {
+        // Um 400 isolado nao comprova ausencia de credenciais.
+        connectionState = SensoraConnectionState.configurationReview;
+      } else {
+        connectionState = SensoraConnectionState.error;
+      }
       errorMessage = _friendlyError(error);
       notifyListeners();
     }
@@ -183,17 +213,83 @@ class MqttService extends ChangeNotifier {
     if (changed) notifyListeners();
   }
 
+  /// Atualiza os cards de Visão Geral/Análises SEM reiniciar a sessão MQTT.
+  /// Usa apenas sensores de dispositivos ativos e autorizados no Supabase.
+  /// Dados históricos e leituras em memória são mantidos por sensor.id.
+  Future<void> refreshSensorCatalog() async {
+    final request = ++_catalogRequest;
+    final sensors = await _registryRepository.fetchActiveSensors();
+    if (request != _catalogRequest) return; // logout ou pedido mais recente
+
+    final before = _readings.topics.toSet();
+    _readings.installRegistry(sensors);
+    final after = _readings.topics.toSet();
+
+    final client = _client;
+    if (client != null &&
+        client.connectionStatus?.state == MqttConnectionState.connected) {
+      for (final topic in before.difference(after)) {
+        try {
+          client.unsubscribe(topic);
+          debugPrint('[MQTT] Unsubscribe: $topic');
+        } catch (error) {
+          debugPrint('[MQTT] Falha ao cancelar tópico $topic: $error');
+        }
+      }
+      for (final topic in after.difference(before)) {
+        try {
+          client.subscribe(topic, MqttQos.atMostOnce);
+          debugPrint('[MQTT] Subscribe (cadastro atualizado): $topic');
+        } catch (error) {
+          debugPrint('[MQTT] Falha ao assinar tópico $topic: $error');
+        }
+      }
+    }
+    notifyListeners();
+  }
+
   String _friendlyError(Object error) {
-    final raw = error.toString();
-    if (raw.contains('mqtt-session')) {
-      return 'Não foi possível obter a credencial MQTT desta conta. '
-          'Verifique o provisionamento da v7. Detalhe: $raw';
+    if (error is MqttCredentialsNotConfiguredException) {
+      return 'Conexão MQTT ainda não configurada. Sua conta está ativa, '
+          'mas as credenciais do broker ainda não foram vinculadas. '
+          'Solicite ao administrador a configuração no EMQX e no Senulora. '
+          'Você pode continuar utilizando as funções disponíveis.';
     }
-    if (raw.contains('sensors') || raw.contains('devices')) {
-      return 'Não foi possível carregar o cadastro de dispositivos/sensores. '
-          'Execute a migração multi-device da v7.3. Detalhe: $raw';
+    if (error is MqttCredentialsMissingSessionException) {
+      return 'Não foi possível verificar sua sessão. Entre na conta novamente.';
     }
-    return 'Não foi possível conectar ao EMQX: $raw';
+    if (error is MqttCredentialsInvalidResponseException) {
+      return 'O servidor retornou uma configuração MQTT incompleta. '
+          'Solicite ao administrador uma revisão das credenciais.';
+    }
+    if (error is MqttCredentialsRequestException) {
+      if (error.status == 400) {
+        return 'Não foi possível disponibilizar o MQTT para esta conta. '
+            'Se ela é nova, verifique com o administrador se as credenciais '
+            'já foram vinculadas no EMQX e no Senulora. '
+            'Você pode continuar usando as funções disponíveis.';
+      }
+      if (error.status == 401) {
+        return 'Sua sessão não foi autorizada para obter credenciais MQTT. '
+            'Entre novamente na conta.';
+      }
+      if (error.status == 403) {
+        return 'Sua conta não tem autorização para obter credenciais MQTT. '
+            'Solicite a revisão das permissões ao administrador.';
+      }
+      if (error.status == 429 || error.status >= 500 || error.status <= 0) {
+        return 'O serviço de credenciais MQTT está temporariamente indisponível. '
+            'Tente novamente mais tarde.';
+      }
+      return 'Não foi possível verificar a configuração MQTT da sua conta. '
+          'Tente novamente ou contate o administrador.';
+    }
+    if (error is SocketException || error is TimeoutException) {
+      return 'Não foi possível conectar ao broker MQTT. '
+          'Verifique sua conexão com a internet e tente novamente.';
+    }
+    return 'A conexão MQTT não pôde ser iniciada. '
+        'Tente novamente ou solicite uma verificação ao administrador.';
   }
 
   Future<void> reconnect() async {
@@ -211,6 +307,7 @@ class MqttService extends ChangeNotifier {
   }
 
   void disconnect({bool notify = true}) {
+    _catalogRequest++; // ignora fetch de catálogo em voo
     _connectionEpoch.invalidate();
     _updatesSubscription?.cancel();
     _updatesSubscription = null;
@@ -222,6 +319,7 @@ class MqttService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _catalogRequest++;
     _connectionEpoch.invalidate();
     _updatesSubscription?.cancel();
     _client?.disconnect();

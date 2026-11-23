@@ -1,5 +1,56 @@
 part of '../dashboard_page.dart';
 
+/// Exibido somente depois de a conta autenticar no EMQX sem sensores liberados.
+/// Ser "Online" nao concede acesso a nenhum topico alem dos autorizados.
+class _ReadyNoSensorsCard extends StatelessWidget {
+  const _ReadyNoSensorsCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: AppColors.blueSoft,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.blue.withValues(alpha: 0.20)),
+      ),
+      child: const Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.info_outline_rounded, color: AppColors.blue),
+          SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Sua conta está pronta!',
+                  style: TextStyle(
+                    color: AppColors.blue,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                SizedBox(height: 7),
+                Text(
+                  'Você ainda não possui sensores disponíveis. '
+                  'Solicite ao administrador acesso a um dispositivo '
+                  'para começar a acompanhar suas medições.',
+                  style: TextStyle(
+                    color: AppColors.blue,
+                    fontSize: 12,
+                    height: 1.45,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _EmptySensorsCard extends StatelessWidget {
   const _EmptySensorsCard();
 
@@ -19,9 +70,9 @@ class _EmptySensorsCard extends StatelessWidget {
           SizedBox(width: 12),
           Expanded(
             child: Text(
-              'Nenhum sensor ativo está cadastrado para esta conta. '
-              'Use o processo de provisionamento da v7.3 e depois toque em '
-              'Reconectar MQTT.',
+              'Nenhum sensor ativo está disponível para esta conta. '
+              'Solicite ao administrador acesso a um dispositivo e, '
+              'se necessário, as credenciais MQTT.',
               style: TextStyle(
                 color: AppColors.textSecondary,
                 fontSize: 12,
@@ -91,8 +142,19 @@ class _TopBar extends StatelessWidget {
                 if (!context.mounted) {
                   return;
                 }
+                final message = switch (mqttService.connectionState) {
+                  SensoraConnectionState.connected =>
+                    'Conexão MQTT restabelecida.',
+                  SensoraConnectionState.configurationPending =>
+                    'As credenciais MQTT ainda não estão configuradas.',
+                  SensoraConnectionState.configurationReview =>
+                    'A configuração MQTT desta conta precisa ser verificada.',
+                  SensoraConnectionState.error =>
+                    'A conexão MQTT ainda não está disponível.',
+                  _ => 'Verificação da conexão MQTT concluída.',
+                };
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Reconexão MQTT solicitada.')),
+                  SnackBar(content: Text(message)),
                 );
                 break;
               case _ProfileAction.logout:
@@ -189,7 +251,19 @@ class _ConnectionChip extends StatelessWidget {
     final (label, color) = switch (state) {
       SensoraConnectionState.connected => ('Online', AppColors.green),
       SensoraConnectionState.connecting => ('Conectando', AppColors.orange),
-      SensoraConnectionState.error => ('Erro', AppColors.danger),
+      SensoraConnectionState.configurationPending => (
+        'Pendente',
+        AppColors.primary,
+      ),
+      SensoraConnectionState.configurationReview => (
+        'Verificar',
+        AppColors.primary,
+      ),
+      // Sem sensores, nao classificar como erro definitivo de permissao:
+      // a causa pode ser uma verificacao de configuracao incompleta.
+      SensoraConnectionState.error => mqttService.sensors.isEmpty
+          ? ('Verificar', AppColors.primary)
+          : ('Erro', AppColors.danger),
       SensoraConnectionState.disconnected => (
         'Offline',
         AppColors.textSecondary,
@@ -198,10 +272,18 @@ class _ConnectionChip extends StatelessWidget {
 
     final canReconnect =
         state == SensoraConnectionState.error ||
+        state == SensoraConnectionState.configurationPending ||
+        state == SensoraConnectionState.configurationReview ||
         state == SensoraConnectionState.disconnected;
 
     return Tooltip(
-      message: canReconnect ? 'Toque para reconectar' : label,
+      message: state == SensoraConnectionState.configurationPending
+          ? 'Credenciais MQTT pendentes. Toque para verificar novamente.'
+          : state == SensoraConnectionState.configurationReview
+          ? 'Configuração MQTT precisa de revisão. Toque para tentar novamente.'
+          : canReconnect
+          ? 'Toque para reconectar'
+          : label,
       child: Material(
         color: Colors.transparent,
         child: InkWell(

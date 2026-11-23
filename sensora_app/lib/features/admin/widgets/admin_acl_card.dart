@@ -8,9 +8,12 @@ class _AdminAclCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final instruction = action.action == 'grant'
-        ? 'ADICIONAR ALLOW Subscribe'
-        : 'REMOVER ALLOW Subscribe';
+    final isRoleChange = action.action == 'role_change';
+    final instruction = isRoleChange
+        ? 'REVISAR ACLs MQTT (Subscribe / Publish)'
+        : action.action == 'grant'
+            ? 'ADICIONAR ALLOW Subscribe'
+            : 'REMOVER ALLOW Subscribe';
     final topicsText = action.topics.join('\n');
     return Card(
       child: Padding(
@@ -32,8 +35,12 @@ class _AdminAclCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              'A permissão no Supabase foi ${action.action == 'grant' ? 'concedida' : 'revogada'}. '
-              'Ainda falta atualizar manualmente a ACL do broker.',
+              isRoleChange
+                  ? 'O papel foi alterado no Supabase. As permissões MQTT não '
+                    'foram alteradas automaticamente; revise no EMQX os tópicos '
+                    'de Subscribe e eventuais permissões de Publish.'
+                  : 'A permissão no Supabase foi ${action.action == 'grant' ? 'concedida' : 'revogada'}. '
+                    'Ainda falta atualizar manualmente a ACL do broker.',
               style: const TextStyle(fontSize: 12),
             ),
             const SizedBox(height: 8),
@@ -59,6 +66,13 @@ class _AdminAclCard extends StatelessWidget {
                 label: const Text('Copiar tópicos'),
               ),
             ),
+            if (isRoleChange)
+              const Text(
+                'Caso o usuário tenha sido rebaixado para Viewer, ele não pode '
+                'manter privilégios MQTT indevidos. Verifique também eventuais '
+                'restrições por sensor e sessões MQTT existentes.',
+                style: TextStyle(fontSize: 12, color: AppColors.danger),
+              ),
             if (action.action == 'revoke')
               const Text(
                 'Desconecte a sessão MQTT existente para a revogação entrar em vigor imediatamente.',

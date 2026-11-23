@@ -1,30 +1,59 @@
 part of '../dashboard_page.dart';
 
 class _ConnectionError extends StatelessWidget {
-  const _ConnectionError({required this.message, required this.onRetry});
+  const _ConnectionError({
+    required this.message,
+    required this.onRetry,
+    required this.headline,
+    this.informative = false,
+  });
+
   final String message;
+  final String headline;
   final VoidCallback onRetry;
+  final bool informative;
 
   @override
   Widget build(BuildContext context) {
+    final color = informative ? AppColors.primary : AppColors.danger;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFEEEE),
+        color: informative ? AppColors.primarySoft : const Color(0xFFFFEEEE),
         borderRadius: BorderRadius.circular(14),
       ),
-      child: Row(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.error_outline, color: AppColors.danger, size: 20),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              message,
-              style: const TextStyle(fontSize: 11, color: AppColors.danger),
+          Row(
+            children: [
+              Icon(
+                informative ? Icons.info_outline : Icons.error_outline,
+                color: color,
+                size: 20,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  headline,
+                  style: TextStyle(
+                    color: color,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(message, style: TextStyle(fontSize: 12, color: color)),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: onRetry,
+              child: Text(informative ? 'Verificar novamente' : 'Tentar novamente'),
             ),
           ),
-          TextButton(onPressed: onRetry, child: const Text('Tentar novamente')),
         ],
       ),
     );

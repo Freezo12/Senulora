@@ -38,7 +38,12 @@ class SensorDefinition {
 
   String formatValue(double value) => value.toStringAsFixed(decimals);
 
-  IconData get icon => switch (iconKey) {
+  // Cadastros antigos usam icon_key='sensor'. Nesses casos, o tipo do
+  // sensor fornece o ícone e a cor sem exigir atualização no Supabase.
+  String get effectiveIconKey =>
+      iconKey.isEmpty || iconKey == 'sensor' ? sensorType : iconKey;
+
+  IconData get icon => switch (effectiveIconKey) {
     'temperature' || 'thermostat' => Icons.thermostat_outlined,
     'humidity' || 'water_drop' => Icons.water_drop_outlined,
     'air_quality' || 'air' => Icons.air_outlined,
@@ -51,7 +56,7 @@ class SensorDefinition {
     _ => Icons.sensors_outlined,
   };
 
-  Color get color => switch (iconKey) {
+  Color get color => switch (effectiveIconKey) {
     'humidity' || 'water_drop' || 'water' || 'reservoir' => AppColors.blue,
     'air_quality' ||
     'air' ||
@@ -62,7 +67,7 @@ class SensorDefinition {
     _ => AppColors.primary,
   };
 
-  Color get softColor => switch (iconKey) {
+  Color get softColor => switch (effectiveIconKey) {
     'humidity' || 'water_drop' || 'water' || 'reservoir' => AppColors.blueSoft,
     'air_quality' ||
     'air' ||

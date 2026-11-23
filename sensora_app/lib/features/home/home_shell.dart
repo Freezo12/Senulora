@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../app/theme/app_colors.dart';
@@ -29,22 +31,75 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _index = 0;
+  int _catalogRevision = 0;
+  bool _adminCheckBusy = false;
+  String? _adminCheckError;
   late final PlatformAccessRepository _accessRepository;
   bool _isPlatformAdmin = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.mqttService.connect();
     _accessRepository = PlatformAccessRepository();
-    _loadAdminStatus();
+    unawaited(_loadAdminStatus());
   }
 
   Future<void> _loadAdminStatus() async {
-    final allowed = await _accessRepository.isPlatformAdmin();
-    if (mounted) setState(() => _isPlatformAdmin = allowed);
+    if (_adminCheckBusy) return;
+    _adminCheckBusy = true;
+    try {
+      final allowed = await _accessRepository.verifyPlatformAdmin();
+      if (!mounted) return;
+      setState(() {
+        _isPlatformAdmin = allowed;
+        _adminCheckError = null;
+        if (!allowed && _index >= 3) _index = 0;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      // Preserva o último estado conhecido; a função no servidor continua
+      // verificando autorização REAL em todas as operações administrativas.
+      if (_isPlatformAdmin) {
+        setState(() => _adminCheckError =
+            'Não foi possível verificar a administração. Confira a conexão e tente novamente.');
+      }
+      // Nunca mostrar alerta administrativo a viewers ou durante a
+      // primeira verificação de uma conta comum.
+      debugPrint('[ADMIN] Verificação temporariamente indisponível: $error');
+    } finally {
+      _adminCheckBusy = false;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_loadAdminStatus());
+      unawaited(_tryRefreshCatalog());
+    }
+  }
+
+  Future<void> _tryRefreshCatalog() async {
+    try {
+      await widget.mqttService.refreshSensorCatalog();
+    } catch (error) {
+      debugPrint('[CATALOGO] Atualização indisponível: $error');
+    }
+  }
+
+  Future<void> _refreshCatalogAfterAdmin() async {
+    await widget.mqttService.refreshSensorCatalog();
+    if (mounted) setState(() => _catalogRevision++);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 
   @override
@@ -61,15 +116,39 @@ class _HomeShellState extends State<HomeShell> {
         mqttService: widget.mqttService,
         historyRepository: widget.historyRepository,
       ),
-      const DeviceRolesPage(),
-      if (_isPlatformAdmin) AdminAccessPage(repository: _accessRepository),
+      DeviceRolesPage(
+        key: ValueKey<int>(_catalogRevision),
+        onCatalogChanged: _refreshCatalogAfterAdmin,
+      ),
+      if (_isPlatformAdmin)
+        AdminAccessPage(
+          repository: _accessRepository,
+          onCatalogChanged: _refreshCatalogAfterAdmin,
+        ),
     ];
 
     return Scaffold(
-      body: IndexedStack(index: _index, children: pages),
+      body: Column(
+        children: [
+          if (_adminCheckError != null)
+            MaterialBanner(
+              content: Text(_adminCheckError!),
+              actions: [
+                TextButton(
+                  onPressed: _adminCheckBusy ? null : _loadAdminStatus,
+                  child: const Text('Tentar novamente'),
+                ),
+              ],
+            ),
+          Expanded(child: IndexedStack(index: _index, children: pages)),
+        ],
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
-        onDestinationSelected: (value) => setState(() => _index = value),
+        onDestinationSelected: (value) {
+          setState(() => _index = value);
+          if (value <= 2) unawaited(_tryRefreshCatalog());
+        },
         destinations: [
           const NavigationDestination(
             icon: Icon(Icons.grid_view_outlined),

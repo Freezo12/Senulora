@@ -145,6 +145,16 @@ class _SensorDetailPageState extends State<SensorDetailPage> {
                   ),
                 ),
                 const SizedBox(height: 10),
+                Text(
+                  '${widget.sensor.roomName} · ${widget.sensor.deviceName}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12,
+                  ),
+                ),
+                const SizedBox(height: 12),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [

@@ -2,9 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../app/theme/app_colors.dart';
+import 'manager_add_sensor_dialog.dart';
+import 'manager_remove_sensor_dialog.dart';
 
 class DeviceRolesPage extends StatefulWidget {
-  const DeviceRolesPage({super.key});
+  const DeviceRolesPage({super.key, this.onCatalogChanged});
+
+  final Future<void> Function()? onCatalogChanged;
 
   @override
   State<DeviceRolesPage> createState() => _DeviceRolesPageState();
@@ -24,13 +28,68 @@ class _DeviceRolesPageState extends State<DeviceRolesPage> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _addSensor(Map<String, dynamic> row) async {
+    final device = row['devices'];
+    if (row['role'] != 'manager' || device is! Map) return;
+    final id = device['id']?.toString();
+    if (id == null || id.isEmpty) return;
+    final changed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => ManagerAddSensorDialog(
+        deviceId: id,
+        deviceName: device['name']?.toString() ?? 'ESP32',
+        mqttPrefix: device['mqtt_prefix']?.toString() ?? '',
+      ),
+    );
+    if (changed != true || !mounted) return;
+    try {
+      await widget.onCatalogChanged?.call();
+      if (mounted) _refresh();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Sensor criado; falha ao atualizar cards: $error')),
+        );
+      }
+    }
+  }
+
+  Future<void> _removeSensor(Map<String, dynamic> row) async {
+    final device = row['devices'];
+    if (row['role'] != 'manager' || device is! Map) return;
+    final id = device['id']?.toString();
+    if (id == null || id.isEmpty) return;
+    final changed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => ManagerRemoveSensorDialog(
+        deviceId: id,
+        deviceName: device['name']?.toString() ?? 'ESP32',
+      ),
+    );
+    if (changed != true || !mounted) return;
+    try {
+      await widget.onCatalogChanged?.call();
+      if (mounted) _refresh();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(
+            'Sensor removido; falha ao atualizar os cards: $error',
+          )),
+        );
+      }
+    }
+  }
+
   Future<List<Map<String, dynamic>>> _fetch() async {
     final client = Supabase.instance.client;
     final user = client.auth.currentUser;
     if (user == null) return [];
     final result = await client
         .from('device_access')
-        .select('role, devices(name, mqtt_prefix, is_active)')
+        .select('role, devices(id, name, mqtt_prefix, is_active)')
         .eq('user_id', user.id)
         .order('created_at');
     return result.map((item) => Map<String, dynamic>.from(item)).toList();
@@ -83,22 +142,44 @@ class _DeviceRolesPageState extends State<DeviceRolesPage> {
                   children: [
                     for (final row in rows)
                       Card(
-                        child: ListTile(
-                          leading: const Icon(Icons.sensors_outlined),
-                          title: Text(
-                            (row['devices'] as Map?)?['name']?.toString() ??
-                                'Dispositivo',
-                          ),
-                          subtitle: Text(
-                            (row['devices'] as Map?)?['mqtt_prefix']
-                                    ?.toString() ??
-                                '',
-                          ),
-                          trailing: Chip(
-                            label: Text(
-                              row['role'] == 'manager' ? 'Manager' : 'Viewer',
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            ListTile(
+                              leading: const Icon(Icons.sensors_outlined),
+                              title: Text(
+                                (row['devices'] as Map?)?['name']?.toString() ??
+                                    'Dispositivo',
+                              ),
+                              subtitle: Text(
+                                '${(row['devices'] as Map?)?['mqtt_prefix']?.toString() ?? ''}'
+                                '\n${(row['devices'] as Map?)?['is_active'] == true ? 'Ativo' : 'Inativo — sem cards de leitura'}',
+                              ),
+                              isThreeLine: true,
+                              trailing: Chip(
+                                label: Text(
+                                  row['role'] == 'manager' ? 'Manager' : 'Viewer',
+                                ),
+                              ),
                             ),
-                          ),
+                            if (row['role'] == 'manager')
+                              Wrap(
+                                alignment: WrapAlignment.end,
+                                spacing: 4,
+                                children: [
+                                  TextButton.icon(
+                                    onPressed: () => _addSensor(row),
+                                    icon: const Icon(Icons.add_circle_outline),
+                                    label: const Text('Adicionar sensor'),
+                                  ),
+                                  TextButton.icon(
+                                    onPressed: () => _removeSensor(row),
+                                    icon: const Icon(Icons.delete_outline),
+                                    label: const Text('Remover sensor'),
+                                  ),
+                                ],
+                              ),
+                          ],
                         ),
                       ),
                   ],
@@ -107,8 +188,10 @@ class _DeviceRolesPageState extends State<DeviceRolesPage> {
             ),
             const SizedBox(height: 16),
             const Text(
-              'Manager: pode administrar sensores por meio do processo administrativo. '
-              'Viewer: somente visualização. Nenhum desses papéis dá acesso global à plataforma.',
+              'Manager: pode adicionar e remover sensores da própria ESP32; não pode cadastrar '
+              'outra placa nem conceder acessos globais. Viewer: visualização '
+              'dos sensores liberados pelo administrador. As ACLs do EMQX '
+              'continuam configuradas separadamente.',
               style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
             ),
           ],

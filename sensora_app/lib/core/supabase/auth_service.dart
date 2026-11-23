@@ -1,6 +1,13 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class AuthService {
+  // Mantemos o dominio pages.dev ate que senulora.com.br esteja ativo no Cloudflare.
+  // Pode ser sobrescrito na compilacao via --dart-define ou env/prod.json.
+  static const String signupEmailConfirmationUrl = String.fromEnvironment(
+    'SENULORA_SIGNUP_CONFIRM_URL',
+    defaultValue: 'https://senulora.com.br/confirmar-email',
+  );
+
   AuthService({SupabaseClient? client})
     : _client = client ?? Supabase.instance.client;
 
@@ -27,7 +34,7 @@ class AuthService {
     return _client.auth.signUp(
       email: email.trim(),
       password: password,
-      emailRedirectTo: 'sensora://login-callback',
+      emailRedirectTo: signupEmailConfirmationUrl,
       data: const {'app': 'sensora'},
     );
   }
@@ -35,7 +42,7 @@ class AuthService {
   Future<void> sendPasswordReset(String email) {
     return _client.auth.resetPasswordForEmail(
       email.trim(),
-      redirectTo: 'sensora://reset-password',
+      redirectTo: 'https://senulora.com.br/redefinir-senha',
     );
   }
 

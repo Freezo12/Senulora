@@ -1,6 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/sensor_definition.dart';
+import '../models/sensor_visibility_policy.dart';
 import 'supabase_value_parser.dart';
 
 class SensorRegistryRepository {
@@ -9,7 +10,33 @@ class SensorRegistryRepository {
 
   final SupabaseClient _client;
 
+  // Visibilidade visual explícita escolhida pelo admin no Supabase.
+  // Não substitui as ACLs MQTT nem as políticas RLS do histórico.
+  Future<Map<String, Set<String>>> _viewerSensorScopes() async {
+    dynamic result;
+    try {
+      result = await _client.rpc('senulora_my_sensor_scopes');
+    } on PostgrestException catch (error) {
+      // Compatibilidade com o período anterior à instalação do SQL R4.
+      if (error.code == 'PGRST202') return const {};
+      rethrow;
+    }
+    if (result is! Map) {
+      throw StateError('Resposta inválida da restrição de sensores.');
+    }
+    final scopes = <String, Set<String>>{};
+    for (final entry in result.entries) {
+      if (entry.value is! List) {
+        throw StateError('Lista inválida de sensores visíveis.');
+      }
+      scopes[entry.key.toString()] =
+          (entry.value as List).map((id) => id.toString()).toSet();
+    }
+    return scopes;
+  }
+
   Future<List<SensorDefinition>> fetchActiveSensors() async {
+    final scopes = await _viewerSensorScopes();
     final rawDevices = await _client
         .from('devices')
         .select('id, name, mqtt_prefix, room_id, is_active, rooms(name)')
@@ -59,6 +86,10 @@ class SensorRegistryRepository {
       final deviceId = row['device_id']?.toString() ?? '';
       final device = devices[deviceId];
       if (device == null || device.mqttPrefix.isEmpty) continue;
+      if (!SensorVisibilityPolicy.canShow(
+          scopes, deviceId, row['id']?.toString() ?? '')) {
+        continue;
+      }
 
       sensors.add(
         SensorDefinition(

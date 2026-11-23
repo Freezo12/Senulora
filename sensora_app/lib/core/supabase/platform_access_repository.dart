@@ -77,10 +77,31 @@ class PlatformAccessRepository {
     return Map<String, dynamic>.from(result.data as Map);
   }
 
+  /// Diferencia autorização negada (false) de falha de rede (throw).
+  /// A UI não pode tratar timeout como perda da permissão administrativa.
+  Future<bool> verifyPlatformAdmin() async {
+    final response = await _client.functions.invoke(
+      'platform-access-admin',
+      body: const {'action': 'status'},
+    );
+    if (response.status == 403) return false;
+    if (response.status < 200 || response.status >= 300) {
+      throw StateError('Status administrativo indisponível (HTTP ${response.status}).');
+    }
+    if (response.data is! Map) {
+      throw StateError('Resposta de autorização administrativa inválida.');
+    }
+    final permitted = (response.data as Map)['is_platform_admin'];
+    if (permitted is! bool) {
+      throw StateError('Resposta de autorização administrativa inválida.');
+    }
+    return permitted;
+  }
+
+  // Compatibilidade com consumidores antigos que esperam bool.
   Future<bool> isPlatformAdmin() async {
     try {
-      final data = await _invoke({'action': 'status'});
-      return data['is_platform_admin'] == true;
+      return await verifyPlatformAdmin();
     } catch (error) {
       debugPrint('[ADMIN] status indisponível: $error');
       return false;
@@ -110,6 +131,65 @@ class PlatformAccessRepository {
   Future<List<AdminUser>> findCredentialedUsers(String query) async {
     final result = await _invoke({'action': 'search', 'query': query.trim()});
     return _parseList(result['users'], AdminUser.fromMap);
+  }
+
+  /// Altera o papel de um acesso EXISTENTE. Usa uma RPC com autorização
+  /// própria no PostgreSQL. Não usa grant/revoke nem modifica o EMQX.
+  Future<EmqxManualAction> changeExistingRole({
+    required String deviceId,
+    required AdminAccess access,
+    required String newRole,
+  }) async {
+    if ((newRole != 'manager' && newRole != 'viewer') ||
+        (access.role != 'manager' && access.role != 'viewer')) {
+      throw ArgumentError('Papel do dispositivo inválido.');
+    }
+    if (access.role == newRole) {
+      throw ArgumentError('O usuário já possui esse papel.');
+    }
+
+    final raw = await _client.rpc(
+      'senulora_admin_change_device_role',
+      params: {
+        'p_device_id': deviceId,
+        'p_user_id': access.user.id,
+        'p_expected_role': access.role,
+        'p_new_role': newRole,
+      },
+    );
+    if (raw is! Map) {
+      throw StateError('Resposta inválida da alteração de papel.');
+    }
+    final result = Map<String, dynamic>.from(raw);
+    if (result['ok'] != true || result['role'] != newRole) {
+      throw StateError('A alteração de papel não foi confirmada.');
+    }
+    final rawTopics = result['live_topics'];
+    return EmqxManualAction(
+      action: 'role_change',
+      username: access.user.mqttUsername,
+      topics: rawTopics is List
+          ? rawTopics.map((topic) => topic.toString()).toList()
+          : const [],
+    );
+  }
+
+  /// Transferência ATÔMICA de cargo global. Não modifica device_access.
+  /// A RPC verifica auth.uid(), conta confirmada e administrador único.
+  Future<void> transferGlobalAdmin({
+    required String targetEmail,
+    required String confirmation,
+  }) async {
+    final raw = await _client.rpc(
+      'senulora_transfer_platform_admin',
+      params: {
+        'p_target_email': targetEmail.trim(),
+        'p_confirmation': confirmation.trim(),
+      },
+    );
+    if (raw is! Map || raw['ok'] != true || raw['new_admin_user_id'] == null) {
+      throw StateError('O servidor não confirmou a transferência.');
+    }
   }
 
   Future<EmqxManualAction> changeAccess({

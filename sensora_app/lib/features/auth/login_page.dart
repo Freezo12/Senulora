@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/theme/app_colors.dart';
 import '../../core/supabase/auth_service.dart';
+import 'password_reset_request_page.dart';
 
 part 'widgets/login_widgets.dart';
 
@@ -81,26 +82,19 @@ class _LoginPageState extends State<LoginPage> {
     }
   }
 
-  Future<void> _resetPassword() async {
-    final email = _emailController.text.trim();
-    if (email.isEmpty || !email.contains('@')) {
-      _showMessage(
-        'Digite seu e-mail antes de solicitar a recuperação.',
-        isError: true,
-      );
+  void _openPasswordReset() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    if (_submitting) {
       return;
     }
-
-    try {
-      await widget.authService.sendPasswordReset(email);
-      if (mounted) {
-        _showMessage('Enviamos as instruções de recuperação para $email.');
-      }
-    } catch (error) {
-      if (mounted) {
-        _showMessage(widget.authService.friendlyMessage(error), isError: true);
-      }
-    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PasswordResetRequestPage(
+          authService: widget.authService,
+          initialEmail: _emailController.text.trim(),
+        ),
+      ),
+    );
   }
 
   void _switchMode() {
@@ -282,7 +276,7 @@ class _LoginPageState extends State<LoginPage> {
                                     child: TextButton(
                                       onPressed: _submitting
                                           ? null
-                                          : _resetPassword,
+                                          : _openPasswordReset,
                                       child: const Text('Esqueci a senha'),
                                     ),
                                   ),

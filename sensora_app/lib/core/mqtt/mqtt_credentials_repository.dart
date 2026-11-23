@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../config/environment_config.dart';
 import 'mqtt_config.dart';
+import 'mqtt_credentials_error.dart';
 import 'mqtt_runtime_credentials.dart';
 
 class MqttCredentialsRepository {
@@ -23,25 +24,28 @@ class MqttCredentialsRepository {
     }
 
     if (_client.auth.currentSession == null) {
-      throw StateError(
-        'Sessão Supabase inexistente para obter credencial MQTT.',
-      );
+      throw const MqttCredentialsMissingSessionException();
     }
 
-    final response = await _client.functions.invoke(
-      'mqtt-session',
-      body: const <String, dynamic>{},
-    );
+    // O Supabase lança FunctionException automaticamente para HTTP não-2xx.
+    // Mantemos o teste de status para compatibilidade com clientes distintos.
+    late final FunctionResponse response;
+    try {
+      response = await _client.functions.invoke(
+        'mqtt-session',
+        body: const <String, dynamic>{},
+      );
+    } on FunctionException catch (error) {
+      throw MqttCredentialsError.fromHttp(error.status, error.details);
+    }
 
     if (response.status < 200 || response.status >= 300) {
-      throw StateError(
-        'mqtt-session retornou HTTP ${response.status}: ${response.data}',
-      );
+      throw MqttCredentialsError.fromHttp(response.status, response.data);
     }
 
     final raw = response.data;
     if (raw is! Map) {
-      throw StateError('Resposta inválida da função mqtt-session.');
+      throw const MqttCredentialsInvalidResponseException();
     }
 
     final data = Map<String, dynamic>.from(raw);
@@ -54,7 +58,7 @@ class MqttCredentialsRepository {
         : int.tryParse(portRaw?.toString() ?? '');
 
     if (host.isEmpty || username.isEmpty || password.isEmpty || port == null) {
-      throw StateError('Credencial MQTT incompleta retornada pelo servidor.');
+      throw const MqttCredentialsInvalidResponseException();
     }
 
     return MqttRuntimeCredentials(

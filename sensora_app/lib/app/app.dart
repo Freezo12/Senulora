@@ -214,6 +214,11 @@ class _SensoraAppState extends State<SensoraApp> {
       title: 'Senulora',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
+      builder: (context, child) => GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+        child: child ?? const SizedBox.shrink(),
+      ),
       home: const _StartupScreen(),
     );
   }

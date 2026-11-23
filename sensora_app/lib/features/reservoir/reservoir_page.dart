@@ -6,7 +6,9 @@ import '../../core/reservoir/reservoir_math.dart';
 import '../../core/supabase/reservoir_repository.dart';
 import 'controllers/reservoir_readings_controller.dart';
 import 'models/reservoir_form_mapper.dart';
+import 'models/reservoir_readings_preview.dart';
 import 'widgets/reservoir_configuration_form.dart';
+import 'widgets/reservoir_readings_preview_card.dart';
 import 'widgets/reservoir_summary_card.dart';
 
 class ReservoirPage extends StatefulWidget {
@@ -40,6 +42,9 @@ class _ReservoirPageState extends State<ReservoirPage> {
   bool _canManage = false;
   bool _showForm = false;
   String? _error;
+  ReservoirReadingsPreview? _preview;
+  bool _previewLoading = false;
+  String? _previewError;
 
   @override
   void initState() {
@@ -56,6 +61,14 @@ class _ReservoirPageState extends State<ReservoirPage> {
     if (mounted) setState(() {});
   }
 
+  /// Atualiza o estado visual imediatamente, sem mudar o contrato de
+  /// notificacoes do controller usado pelos testes e fluxos legados.
+  Future<void> _calculateLevel() async {
+    final operation = _readings.refresh();
+    if (mounted) setState(() {});
+    await operation;
+  }
+
   Future<void> _initialize() async {
     try {
       final permissions = await _repository.canManage(widget.sensor.deviceId);
@@ -67,16 +80,44 @@ class _ReservoirPageState extends State<ReservoirPage> {
         _showForm = geometry == null && permissions;
         _loading = false;
       });
-      if (geometry != null) _fill(geometry);
-      await _readings.refresh();
-      if (!mounted) return;
-      _readings.start();
+      if (geometry != null) {
+        _fill(geometry);
+        _refreshPreview();
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _loading = false;
         _error = 'Não foi possível carregar o reservatório: $e';
       });
+    }
+  }
+
+  /// Consulta apenas os horários ao abrir e ao tocar em atualizar.
+  /// Não calcula litros e não inicia temporizador/polling.
+  Future<void> _refreshPreview() async {
+    if (!mounted || _previewLoading) return;
+    setState(() {
+      _previewLoading = true;
+      _previewError = null;
+      _preview = null;
+    });
+    try {
+      final dates = await _repository.getRecentDistanceTimestamps(
+        widget.sensor.deviceId,
+      );
+      if (!mounted) return;
+      setState(() {
+        _preview = ReservoirReadingsPreview.fromTimestamps(
+          dates,
+          checkedAt: DateTime.now().toUtc(),
+        );
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _previewError = 'Falha ao consultar as datas.');
+    } finally {
+      if (mounted) setState(() => _previewLoading = false);
     }
   }
 
@@ -114,7 +155,8 @@ class _ReservoirPageState extends State<ReservoirPage> {
         _showForm = false;
         _error = null;
       });
-      await _readings.refresh();
+      _readings.clear();
+      _refreshPreview();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(
@@ -139,7 +181,12 @@ class _ReservoirPageState extends State<ReservoirPage> {
   Widget build(BuildContext context) {
     final geo = _geometry;
     final window = _readings.window;
-    final error = _error ?? _readings.error;
+    // Detalhes de excecoes ficam no controller para diagnostico; o usuario
+    // recebe uma explicacao simples sem expor resposta HTTP ou stack trace.
+    final error = _error ?? (_readings.error == null
+        ? null
+        : 'Não foi possível consultar as leituras do reservatório. '
+          'Confira sua conexão e tente novamente.');
     final estimate = geo != null && window?.meanCm != null
         ? geo.estimate(window!.meanCm!)
         : null;
@@ -151,13 +198,6 @@ class _ReservoirPageState extends State<ReservoirPage> {
         title: const Text('Reservatório'),
         backgroundColor: AppColors.background,
         surfaceTintColor: Colors.transparent,
-        actions: [
-          IconButton(
-            tooltip: 'Atualizar medições',
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: _readings.refresh,
-          ),
-        ],
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -193,12 +233,62 @@ class _ReservoirPageState extends State<ReservoirPage> {
                     Icons.info_outline,
                   )
                 else ...[
-                  ReservoirSummaryCard(estimate: estimate, data: window),
+                  const Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.schedule_outlined,
+                        size: 18,
+                        color: AppColors.textSecondary,
+                      ),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Para uma média com 10 medições atuais, mantenha a '
+                          'ESP32 ligada e transmitindo por cerca de 10 minutos '
+                          'antes de calcular.',
+                          style: TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 12,
+                            height: 1.4,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  ReservoirReadingsPreviewCard(
+                    preview: _preview,
+                    loading: _previewLoading,
+                    error: _previewError,
+                    onRefresh: _refreshPreview,
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    onPressed: _readings.isLoading ? null : _calculateLevel,
+                    icon: _readings.isLoading
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.calculate_outlined),
+                    label: Text(_readings.isLoading
+                        ? 'Calculando nível...'
+                        : 'Calcular nível do reservatório'),
+                  ),
+                  const SizedBox(height: 12),
+                  ReservoirSummaryCard(
+                    estimate: estimate,
+                    data: window,
+                    hasRequested: _readings.hasRequested && error == null,
+                    loading: _readings.isLoading,
+                  ),
                   const SizedBox(height: 12),
                   Text(
-                    'Distância bruta: leituras individuais registradas no Supabase. '
-                    'Média calculada a partir de pelo menos 10 amostras válidas '
-                    'nos últimos 15 segundos.',
+                    'O cálculo usa as 10 últimas medições de distância '
+                    'registradas no Supabase, independentemente do intervalo '
+                    'entre elas. Nenhuma medição nova é solicitada à ESP32.',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],

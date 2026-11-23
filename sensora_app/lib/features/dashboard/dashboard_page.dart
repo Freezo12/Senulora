@@ -4,6 +4,7 @@ import '../../app/theme/app_colors.dart';
 import '../../core/models/sensor_definition.dart';
 import '../../core/mqtt/mqtt_service.dart';
 import '../../core/supabase/sensor_history_repository.dart';
+import 'mqtt_dashboard_notice.dart';
 import '../account/account_page.dart';
 import '../analytics/sensor_detail_page.dart';
 
@@ -34,6 +35,10 @@ class DashboardPage extends StatelessWidget {
         animation: mqttService,
         builder: (context, _) {
           final sensors = mqttService.sensors;
+          final notice = dashboardMqttNotice(
+            state: mqttService.connectionState,
+            hasSensors: sensors.isNotEmpty,
+          );
           return CustomScrollView(
             slivers: [
               SliverToBoxAdapter(
@@ -71,13 +76,23 @@ class DashboardPage extends StatelessWidget {
                           fontSize: 13,
                         ),
                       ),
-                      if (mqttService.connectionState ==
-                          SensoraConnectionState.error) ...[
+                      if (isMqttIssueNotice(notice)) ...[
                         const SizedBox(height: 16),
                         _ConnectionError(
-                          message:
-                              mqttService.errorMessage ?? 'Falha ao conectar.',
+                          message: mqttService.errorMessage ??
+                              'Não foi possível verificar a conexão MQTT.',
                           onRetry: mqttService.reconnect,
+                          // Sem sensores, a orientação é informativa (roxa),
+                          // sem declarar que um erro 400 prova falta de acesso.
+                          informative: isMqttInformativeNotice(notice),
+                          headline: switch (notice) {
+                            DashboardMqttNotice.setupPending =>
+                              'Conexão MQTT pendente',
+                            DashboardMqttNotice.setupReview ||
+                            DashboardMqttNotice.connectionToReview =>
+                              'Acesso MQTT a verificar',
+                            _ => 'Conexão MQTT indisponível',
+                          },
                         ),
                       ],
                       const SizedBox(height: 24),
@@ -85,14 +100,21 @@ class DashboardPage extends StatelessWidget {
                   ),
                 ),
               ),
-              if (sensors.isEmpty)
+              if (notice == DashboardMqttNotice.readyWithoutSensors)
+                const SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 20),
+                    child: _ReadyNoSensorsCard(),
+                  ),
+                )
+              else if (sensors.isEmpty && !isMqttIssueNotice(notice))
                 const SliverToBoxAdapter(
                   child: Padding(
                     padding: EdgeInsets.symmetric(horizontal: 20),
                     child: _EmptySensorsCard(),
                   ),
                 )
-              else
+              else if (sensors.isNotEmpty)
                 SliverPadding(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   sliver: SliverGrid(

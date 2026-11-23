@@ -61,23 +61,35 @@ class ReservoirRepository {
     }, onConflict: 'device_id');
   }
 
+  /// Busca SOMENTE as 10 últimas leituras históricas do sensor 'distance'.
+  /// Não consulta por tempo; a frequência de persistência é de até 1/minuto.
   Future<List<DistanceSample>> getRecentDistances(String deviceId) async {
-    final now = DateTime.now().toUtc();
-    final since = now.subtract(DistanceAverager.window);
     final rows = await _client
         .from('sensor_readings')
         .select('value, measured_at')
         .eq('device_id', deviceId)
         .eq('sensor_type', 'distance')
-        .gte('measured_at', since.toIso8601String())
-        .lte('measured_at', now.toIso8601String())
         .order('measured_at', ascending: false)
-        .limit(100);
+        .limit(DistanceAverager.minSamples);
     return rows.map((row) {
       return DistanceSample(
         valueCm: (row['value'] as num).toDouble(),
         measuredAt: DateTime.parse(row['measured_at'] as String).toUtc(),
       );
     }).toList();
+  }
+  /// Prévia leve: consulta somente o horário das até 10 últimas leituras.
+  /// Não calcula água nem aciona a ESP32. Respeita as políticas RLS.
+  Future<List<DateTime>> getRecentDistanceTimestamps(String deviceId) async {
+    final rows = await _client
+        .from('sensor_readings')
+        .select('measured_at')
+        .eq('device_id', deviceId)
+        .eq('sensor_type', 'distance')
+        .order('measured_at', ascending: false)
+        .limit(DistanceAverager.minSamples);
+    return rows
+        .map((row) => DateTime.parse(row['measured_at'] as String).toUtc())
+        .toList();
   }
 }
